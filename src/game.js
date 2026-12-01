@@ -5438,8 +5438,7 @@ function loadCharacter() {
             scene.add(localPlayerMesh);
             localPlayerMesh.updateMatrixWorld(true);
             syncEquippedWeaponVisual();
-            if (typeof syncEquippedGearVisual === "function") syncEquippedGearVisual();
-
+    
             characterLoaded = true;
             setupAnimations(sharedAnimations, knightClips || [], knightRoot || null, swordClips || [], swordRoot || null);
             placePlayerOnGround();
