@@ -282,7 +282,6 @@ function changeGear(fn) {
     const oldWeapon = equipped.weapon;
     fn();
     if (oldWeapon !== equipped.weapon) syncEquippedWeaponVisual();
-    if (typeof syncEquippedGearVisual === "function") syncEquippedGearVisual();
     recalcStats(false);
     myHP = Math.min(maxHP, myHP + Math.max(0, maxHP - oldHP));
     myMP = Math.min(maxMP, myMP + Math.max(0, maxMP - oldMP));
