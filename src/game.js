@@ -5,7 +5,7 @@ const MAP_FILE = "./map.glb";
 
 /* ================= SETĂRI DE MĂRIME (modifică aici) ================= */
 const PLAYER_HEIGHT = 1.8;    // înălțimea personajului; mai mic = personaj mai mic
-const MAP_TARGET_SIZE = 200;  // lățimea hărții în aceleași unități; mai mare = hartă mai mare
+const MAP_TARGET_SIZE = 260;  // harta este cu 30% mai mare decât înainte
 const CAMERA_TARGET_OFFSET = 1.2; // la ce înălțime privește camera (aprox. nivelul pieptului)
 /* ==================================================================== */
 
@@ -116,6 +116,8 @@ let remotePlayers = {};
 let attackRings = [];
 
 let mapMeshes = [];
+let walkableMapMeshes = [];
+let obstacleMapMeshes = [];
 let mapLoaded = false;
 let characterLoaded = false;
 let fallbackFloor = null;
@@ -127,15 +129,20 @@ const keys = {};
 const myPos = { x: 0, y: 0, z: 0, velocityX: 0, velocityZ: 0, walkSpeed: 0.11, runSpeed: 0.23, rotY: 0 };
 let cameraAngle = 0;
 let cameraPitch = 0.35;
+let cameraTargetAngle = cameraAngle;
+let cameraTargetPitch = cameraPitch;
 let cameraDistance = 7.0;
 let isPointerLocked = false;
 
 const groundRaycaster = new THREE.Raycaster();
 groundRaycaster.far = 2000;
+const obstacleRaycaster = new THREE.Raycaster();
 const downVector = new THREE.Vector3(0,-1,0);
 // Harta este statică: memorăm cota solului pe celule pentru a evita raycast-uri repetate.
 const groundHeightCache = new Map();
 const GROUND_CACHE_CELL = 0.35;
+const PLAYER_COLLISION_RADIUS = 0.38;
+const obstacleProbeDirection = new THREE.Vector3();
 
 function addChat(message, color = "#ddd") {
     const box = document.getElementById("chat-messages");
@@ -153,24 +160,56 @@ function updateMyHpUI() {
 }
 
 function getGroundHeight(x, z, fallbackY = 0) {
-    if (!mapMeshes.length) return fallbackY;
+    if (!walkableMapMeshes.length) return fallbackY;
     const cx = Math.round(x / GROUND_CACHE_CELL);
     const cz = Math.round(z / GROUND_CACHE_CELL);
     const key = cx + ":" + cz;
-    if (groundHeightCache.has(key)) return groundHeightCache.get(key);
+    if (groundHeightCache.has(key)) {
+        const cached = groundHeightCache.get(key);
+        return cached === null ? fallbackY : cached;
+    }
     groundRaycaster.set(new THREE.Vector3(x, 1000, z), downVector);
-    const hits = groundRaycaster.intersectObjects(mapMeshes, false);
-    let result = fallbackY;
+    const hits = groundRaycaster.intersectObjects(walkableMapMeshes, false);
+    let result = null;
     for (const hit of hits) {
         if (!hit.face || !hit.face.normal) continue;
         const normal = hit.face.normal.clone();
         normal.transformDirection(hit.object.matrixWorld);
-        // Acceptăm doar suprafețe de sol/pante moderate; pereții și stâncile abrupte sunt blocate.
+        // Solul terenului este singura suprafață de sprijin; obiectele decorative sunt excluse.
         if (normal.y >= 0.72) { result = hit.point.y; break; }
     }
     groundHeightCache.set(key, result);
     if (groundHeightCache.size > 12000) groundHeightCache.clear();
-    return result;
+    return result === null ? fallbackY : result;
+}
+
+function hasWalkableGroundAt(x, z) {
+    if (!walkableMapMeshes.length) return true;
+    const key = Math.round(x / GROUND_CACHE_CELL) + ":" + Math.round(z / GROUND_CACHE_CELL);
+    if (!groundHeightCache.has(key)) getGroundHeight(x, z, NaN);
+    return Number.isFinite(groundHeightCache.get(key));
+}
+
+function isBlockedByMapObstacle(fromX, fromZ, toX, toZ, groundY) {
+    if (!obstacleMapMeshes.length) return false;
+    const dx = toX - fromX, dz = toZ - fromZ;
+    const distance = Math.hypot(dx, dz);
+    if (distance < 0.0001) return false;
+
+    obstacleProbeDirection.set(dx / distance, 0, dz / distance);
+    const probeHeights = [0.45, 1.15];
+    for (const height of probeHeights) {
+        obstacleRaycaster.set(new THREE.Vector3(fromX, groundY + height, fromZ), obstacleProbeDirection);
+        obstacleRaycaster.near = 0.08;
+        obstacleRaycaster.far = distance + PLAYER_COLLISION_RADIUS;
+        const hits = obstacleRaycaster.intersectObjects(obstacleMapMeshes, false);
+        for (const hit of hits) {
+            if (hit.distance < 0.08 || !hit.face) continue;
+            const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+            if (Math.abs(normal.y) < 0.68) return true;
+        }
+    }
+    return false;
 }
 
 /* ===== Animație de atac cu sabia (Quaternius Universal Animation Library, CC0),
@@ -5702,6 +5741,13 @@ function loadMap() {
             node.castShadow = false;
             node.receiveShadow = false;
             node.frustumCulled = true;
+            const materials = Array.isArray(node.material) ? node.material : [node.material];
+            const hasTerrainMaterial = materials.some(mat => mat && /terrain/i.test(mat.name || ""));
+            if (hasTerrainMaterial || /terrain/i.test(node.name || "")) {
+                walkableMapMeshes.push(node);
+            } else {
+                obstacleMapMeshes.push(node);
+            }
             if (node.material) {
                 const mats = Array.isArray(node.material) ? node.material : [node.material];
                 mats.forEach(mat => {
@@ -5716,6 +5762,9 @@ function loadMap() {
         mapModel.updateMatrixWorld(true);
         mapMeshes.forEach(mesh => mesh.updateMatrixWorld(true));
         groundHeightCache.clear();
+        if (!walkableMapMeshes.length) {
+            console.warn("Nu a fost găsit mesh-ul de teren; deplasarea pe harta GLB poate fi limitată.");
+        }
         mapLoaded = true;
         placePlayerOnGround();
         setLoad("map", 1);
@@ -5736,6 +5785,8 @@ function createFallbackFloor() {
     fallbackFloor.receiveShadow = true;
     scene.add(fallbackFloor);
     mapMeshes.push(fallbackFloor);
+    walkableMapMeshes.push(fallbackFloor);
+    groundHeightCache.clear();
     mapLoaded = true;
     placePlayerOnGround();
 }
@@ -5843,9 +5894,9 @@ function setupCamera() {
 
     window.addEventListener("mousemove", function(e) {
         if (isPointerLocked || rightDown) {
-            cameraAngle += (e.movementX || 0) * 0.004;
-            cameraPitch += (e.movementY || 0) * 0.004;
-            cameraPitch = Math.max(0.1, Math.min(1.2, cameraPitch));
+            cameraTargetAngle += (e.movementX || 0) * 0.004;
+            cameraTargetPitch += (e.movementY || 0) * 0.004;
+            cameraTargetPitch = Math.max(0.1, Math.min(1.2, cameraTargetPitch));
             return;
         }
         const t = performance.now();
@@ -5874,4 +5925,3 @@ function setupChat() {
         input.blur();
     });
 }
-

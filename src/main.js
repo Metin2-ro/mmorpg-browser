@@ -74,6 +74,14 @@ function update() {
     const now = performance.now() / 1000;
     if (mixer) mixer.update(delta);
 
+    // Interpolare unghiulară cu distanța minimă pentru o rotire fluidă, inclusiv peste limita ±PI.
+    let cameraAngleDelta = cameraTargetAngle - cameraAngle;
+    while (cameraAngleDelta < -Math.PI) cameraAngleDelta += Math.PI * 2;
+    while (cameraAngleDelta > Math.PI) cameraAngleDelta -= Math.PI * 2;
+    const cameraBlend = 1 - Math.exp(-14 * delta);
+    cameraAngle += cameraAngleDelta * cameraBlend;
+    cameraPitch += (cameraTargetPitch - cameraPitch) * cameraBlend;
+
     for (const id in remotePlayers) {
         const rp = remotePlayers[id];
         if (rp.mixer) rp.mixer.update(delta);
@@ -135,11 +143,13 @@ function update() {
     // Coliziune simplă: nu permite urcarea pe pereți, stânci abrupte sau obiecte înalte.
     const nextX = myPos.x + myPos.velocityX * frameScale;
     const nextZ = myPos.z + myPos.velocityZ * frameScale;
-    const nextGroundY = getGroundHeight(nextX, nextZ, myPos.y);
+    const hasGround = hasWalkableGroundAt(nextX, nextZ);
+    const nextGroundY = hasGround ? getGroundHeight(nextX, nextZ, NaN) : NaN;
     const rise = nextGroundY - myPos.y;
     const MAX_STEP_UP = 0.32;
     const MAX_STEP_DOWN = 1.15;
-    if (rise <= MAX_STEP_UP && rise >= -MAX_STEP_DOWN) {
+    const blockedByObstacle = hasGround && isBlockedByMapObstacle(myPos.x, myPos.z, nextX, nextZ, myPos.y);
+    if (hasGround && !blockedByObstacle && rise <= MAX_STEP_UP && rise >= -MAX_STEP_DOWN) {
         myPos.x = nextX;
         myPos.z = nextZ;
         myPos.y += (nextGroundY - myPos.y) * Math.min(1, 0.55 * frameScale);
@@ -250,4 +260,3 @@ window.addEventListener("resize", function() {
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
 });
-
