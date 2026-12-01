@@ -40,10 +40,10 @@ function initGame() {
 
     camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 2000);
 
-    renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = false;
 
     document.getElementById("game-container").appendChild(renderer.domElement);
 
@@ -51,7 +51,7 @@ function initGame() {
 
     const dirLight = new THREE.DirectionalLight(0xffd2a6, 2.5);
     dirLight.position.set(20, 50, 20);
-    dirLight.castShadow = true;
+    dirLight.castShadow = false;
     scene.add(dirLight);
 
     playerPointLight = new THREE.PointLight(0xffaa44, 2.5, 40);
@@ -132,11 +132,21 @@ function update() {
         myPos.velocityX = rollDX * ROLL.speed;
         myPos.velocityZ = rollDZ * ROLL.speed;
     }
-    myPos.x += myPos.velocityX * frameScale;
-    myPos.z += myPos.velocityZ * frameScale;
-
-    const groundY = getGroundHeight(myPos.x, myPos.z, myPos.y);
-    myPos.y += (groundY - myPos.y) * Math.min(1, 0.4 * frameScale);
+    // Coliziune simplă: nu permite urcarea pe pereți, stânci abrupte sau obiecte înalte.
+    const nextX = myPos.x + myPos.velocityX * frameScale;
+    const nextZ = myPos.z + myPos.velocityZ * frameScale;
+    const nextGroundY = getGroundHeight(nextX, nextZ, myPos.y);
+    const rise = nextGroundY - myPos.y;
+    const MAX_STEP_UP = 0.32;
+    const MAX_STEP_DOWN = 1.15;
+    if (rise <= MAX_STEP_UP && rise >= -MAX_STEP_DOWN) {
+        myPos.x = nextX;
+        myPos.z = nextZ;
+        myPos.y += (nextGroundY - myPos.y) * Math.min(1, 0.55 * frameScale);
+    } else {
+        myPos.velocityX *= 0.12;
+        myPos.velocityZ *= 0.12;
+    }
 
     if (jumping) {
         jumpVel -= GRAVITY * delta;
