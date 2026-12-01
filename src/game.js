@@ -133,6 +133,9 @@ let isPointerLocked = false;
 const groundRaycaster = new THREE.Raycaster();
 groundRaycaster.far = 2000;
 const downVector = new THREE.Vector3(0,-1,0);
+// Harta este statică: memorăm cota solului pe celule pentru a evita raycast-uri repetate.
+const groundHeightCache = new Map();
+const GROUND_CACHE_CELL = 0.35;
 
 function addChat(message, color = "#ddd") {
     const box = document.getElementById("chat-messages");
@@ -151,16 +154,23 @@ function updateMyHpUI() {
 
 function getGroundHeight(x, z, fallbackY = 0) {
     if (!mapMeshes.length) return fallbackY;
+    const cx = Math.round(x / GROUND_CACHE_CELL);
+    const cz = Math.round(z / GROUND_CACHE_CELL);
+    const key = cx + ":" + cz;
+    if (groundHeightCache.has(key)) return groundHeightCache.get(key);
     groundRaycaster.set(new THREE.Vector3(x, 1000, z), downVector);
-    const hits = groundRaycaster.intersectObjects(mapMeshes, true);
+    const hits = groundRaycaster.intersectObjects(mapMeshes, false);
+    let result = fallbackY;
     for (const hit of hits) {
-        if (hit.face && hit.face.normal) {
-            const normal = hit.face.normal.clone();
-            normal.transformDirection(hit.object.matrixWorld);
-            if (normal.y > 0.25) return hit.point.y;
-        }
+        if (!hit.face || !hit.face.normal) continue;
+        const normal = hit.face.normal.clone();
+        normal.transformDirection(hit.object.matrixWorld);
+        // Acceptăm doar suprafețe de sol/pante moderate; pereții și stâncile abrupte sunt blocate.
+        if (normal.y >= 0.72) { result = hit.point.y; break; }
     }
-    return fallbackY;
+    groundHeightCache.set(key, result);
+    if (groundHeightCache.size > 12000) groundHeightCache.clear();
+    return result;
 }
 
 /* ===== Animație de atac cu sabia (Quaternius Universal Animation Library, CC0),
@@ -5688,11 +5698,16 @@ function loadMap() {
 
         mapModel.traverse(function(node) {
             if (!node.isMesh) return;
-            node.castShadow = true;
-            node.receiveShadow = true;
+            // Geometria hărții nu se mișcă: fără umbre dinamice și fără randare pe ambele fețe.
+            node.castShadow = false;
+            node.receiveShadow = false;
+            node.frustumCulled = true;
             if (node.material) {
                 const mats = Array.isArray(node.material) ? node.material : [node.material];
-                mats.forEach(mat => { mat.side = THREE.DoubleSide; mat.needsUpdate = true; });
+                mats.forEach(mat => {
+                    mat.side = THREE.FrontSide;
+                    mat.needsUpdate = true;
+                });
             }
             mapMeshes.push(node);
         });
@@ -5700,6 +5715,7 @@ function loadMap() {
         scene.add(mapModel);
         mapModel.updateMatrixWorld(true);
         mapMeshes.forEach(mesh => mesh.updateMatrixWorld(true));
+        groundHeightCache.clear();
         mapLoaded = true;
         placePlayerOnGround();
         setLoad("map", 1);
