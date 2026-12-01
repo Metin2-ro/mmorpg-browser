@@ -110,8 +110,8 @@
     }
 
     window.syncEquippedGearVisual = function () {
-        if (!window.characterModel || !window.equipped || !window.THREE) return;
-        const model = window.characterModel;
+        if (typeof characterModel === "undefined" || !characterModel || typeof equipped === "undefined" || !window.THREE) return;
+        const model = characterModel;
         const old = model.userData.gearVisualGroup;
         if (old) disposeGroup(old);
         const group = new THREE.Group();
